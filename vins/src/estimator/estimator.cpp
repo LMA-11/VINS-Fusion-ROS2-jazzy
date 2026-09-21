@@ -189,12 +189,20 @@ void Estimator::inputImage(double t, const cv::Mat &_img, const cv::Mat &_img1)
     
     if(MULTIPLE_THREAD)  
     {     
-        if(inputImageCnt % 2 == 0)
-        {
-            mBuf.lock();
-            featureBuf.push(make_pair(t, featureFrame));
-            mBuf.unlock();
-        }
+        // NOTE(rm_air): 上游这里用 `if (inputImageCnt % 2 == 0)` 只送一半帧给
+        // 后端，为省 CPU。本机实测该门是 /odometry 上不去的主因，且不省 CPU 之外
+        // 的任何东西：
+        //   - 后端整段持 mPropagate 锁，而 inputIMU 里的 pubLatestOdometry 也要
+        //     这把锁 => 里程计只能在「后端两次运行之间的空隙」发布，发布率被后端
+        //     帧率钉死。2026-09-21 实测：/odometry 10.36 Hz 墙钟 / RTF 0.72 =
+        //     14.4 Hz(仿真)，正好是 30 Hz 相机的一半，达不到执行文档 §12.3 的 20 Hz。
+        //   - 特征跟踪本来就每帧都跑（FeatureTracker::trackImage），被丢的那一半
+        //     特征是「算完就扔」，不是省算力。
+        //   - 后端约 5 ms/帧 => 30 Hz 只要 ~0.15 核；本机 VINS 单帧 CPU 已被限核
+        //     压到 ~18 ms，完全跑得起满帧率。
+        mBuf.lock();
+        featureBuf.push(make_pair(t, featureFrame));
+        mBuf.unlock();
     }
     else
     {
