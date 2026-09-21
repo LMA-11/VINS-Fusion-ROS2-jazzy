@@ -10,6 +10,11 @@
 #include "estimator.h"
 #include "../utility/visualization.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <malloc.h>   // mallinfo2()
+
 Estimator::Estimator(): f_manager{Rs}
 {
     ROS_INFO("init begins");
@@ -281,6 +286,67 @@ bool Estimator::IMUAvailable(double t)
         return false;
 }
 
+void Estimator::diagDump(const double header)
+{
+    // Cheap: only tallies counters, prints every VINS_DIAG frames (default off).
+    static const char *diag_env = getenv("VINS_DIAG");
+    static const int diag_interval = (diag_env && atoi(diag_env) > 0) ? atoi(diag_env) : 0;
+    static unsigned long long n_old = 0, n_new = 0, n_calls = 0;
+
+    if (marginalization_flag == MARGIN_OLD)
+        n_old++;
+    else
+        n_new++;
+
+    if (diag_interval == 0)
+        return;
+    if (++n_calls % (unsigned long long)diag_interval != 0)
+        return;
+
+    long vm_rss = -1, vm_size = -1, vm_swap = -1, threads = -1;
+    FILE *fp = fopen("/proc/self/status", "r");
+    if (fp != nullptr)
+    {
+        char line[256];
+        while (fgets(line, sizeof(line), fp) != nullptr)
+        {
+            if (strncmp(line, "VmRSS:", 6) == 0) vm_rss = atol(line + 6);
+            else if (strncmp(line, "VmSize:", 7) == 0) vm_size = atol(line + 7);
+            else if (strncmp(line, "VmSwap:", 7) == 0) vm_swap = atol(line + 7);
+            else if (strncmp(line, "Threads:", 8) == 0) threads = atol(line + 8);
+        }
+        fclose(fp);
+    }
+
+    struct mallinfo2 mi = mallinfo2();
+
+    size_t q_acc = 0, q_gyr = 0, q_feat = 0;
+    mBuf.lock();
+    q_acc = accBuf.size();
+    q_gyr = gyrBuf.size();
+    q_feat = featureBuf.size();
+    mBuf.unlock();
+
+    size_t n_feat = f_manager.feature.size();
+    long obs = 0;
+    for (auto it = f_manager.feature.begin(); it != f_manager.feature.end(); ++it)
+        obs += (long)it->feature_per_frame.size();
+
+    printf("[VINS-DIAG] calls=%llu sim_t=%.3f frame_count=%d rss_kb=%ld vm_kb=%ld swap_kb=%ld threads=%ld "
+           "heap_uord=%zu heap_arena=%zu heap_hblkhd=%zu "
+           "reclaimed_factors=%llu reclaimed_bytes_est=%llu "
+           "marg_old=%llu marg_new=%llu last_marg_factors=%zu prior_blocks=%zu "
+           "image_frames=%zu feats=%zu obs=%ld q_acc=%zu q_gyr=%zu q_feat=%zu\n",
+           n_calls, header, frame_count, vm_rss, vm_size, vm_swap, threads,
+           (size_t)mi.uordblks, (size_t)mi.arena, (size_t)mi.hblkhd,
+           g_marg_factors_freed, g_marg_bytes_freed_est,
+           n_old, n_new,
+           (last_marginalization_info ? last_marginalization_info->factors.size() : 0),
+           last_marginalization_parameter_blocks.size(),
+           all_image_frame.size(), n_feat, obs, q_acc, q_gyr, q_feat);
+    fflush(stdout);
+}
+
 void Estimator::processMeasurements()
 {
     while (1)
@@ -341,6 +407,7 @@ void Estimator::processMeasurements()
 
             mProcess.lock();
             processImage(feature.second, feature.first);
+            diagDump(feature.first);
             prevTime = curTime;
 
             // cout << "5" << endl;

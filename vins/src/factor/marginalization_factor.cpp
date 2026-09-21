@@ -77,18 +77,37 @@ void ResidualBlockInfo::Evaluate()
     }
 }
 
+unsigned long long g_marg_factors_freed = 0;
+unsigned long long g_marg_bytes_freed_est = 0;
+
 MarginalizationInfo::~MarginalizationInfo()
 {
     //ROS_WARN("release marginlizationinfo");
     
     for (auto it = parameter_block_data.begin(); it != parameter_block_data.end(); ++it)
     {
-        delete it->second;
+        delete[] it->second;   // new double[size] in preMarginalize(): must be delete[]
         it->second = nullptr;
     }
     
     for (int i = 0; i < (int)factors.size(); i++)
     {
+        // Accounting: approximate heap owned by this ResidualBlockInfo. It is
+        // freed by the `delete factors[i]` below; without that delete these bytes
+        // were leaked on every round.
+        {
+            ResidualBlockInfo *f = factors[i];
+            unsigned long long est = sizeof(ResidualBlockInfo);
+            est += (unsigned long long)f->parameter_blocks.capacity() * sizeof(double *);
+            est += (unsigned long long)f->drop_set.capacity() * sizeof(int);
+            est += (unsigned long long)f->jacobians.capacity() * sizeof(Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>);
+            for (size_t k = 0; k < f->jacobians.size(); k++)
+                est += (unsigned long long)f->jacobians[k].rows() * (unsigned long long)f->jacobians[k].cols() * sizeof(double);
+            est += (unsigned long long)f->residuals.size() * sizeof(double);
+            est += 6ULL * 16ULL;   // glibc per-chunk overhead, approximate
+            g_marg_bytes_freed_est += est;
+            g_marg_factors_freed++;
+        }
 
         delete[] factors[i]->raw_jacobians;
         factors[i]->raw_jacobians = nullptr;
@@ -96,8 +115,12 @@ MarginalizationInfo::~MarginalizationInfo()
         delete factors[i]->cost_function;
         factors[i]->cost_function = nullptr;
 
+        delete factors[i];   // FIX: was `factors[i] = nullptr;` -> leaked the whole
+                             // ResidualBlockInfo plus its jacobians/residuals/
+                             // parameter_blocks/drop_set heap on every round.
         factors[i] = nullptr;
     }
+    factors.clear();
 }
 
 void MarginalizationInfo::addResidualBlockInfo(ResidualBlockInfo *residual_block_info)

@@ -26,6 +26,13 @@ const int NUM_THREADS = 4;
 #define ROS_ERROR RCUTILS_LOG_ERROR
 
 
+// Diagnostics (always counted, printed only when VINS_DIAG is set): what the
+// destructor below actually frees. Before the fix in ~MarginalizationInfo()
+// these bytes were leaked on every marginalization round, so this counter is a
+// direct in-process measurement of the leak rate.
+extern unsigned long long g_marg_factors_freed;
+extern unsigned long long g_marg_bytes_freed_est;
+
 struct ResidualBlockInfo
 {
     ResidualBlockInfo(ceres::CostFunction *_cost_function, ceres::LossFunction *_loss_function, std::vector<double *> _parameter_blocks, std::vector<int> _drop_set)
