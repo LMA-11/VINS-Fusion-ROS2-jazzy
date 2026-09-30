@@ -16,7 +16,11 @@
 #include <string>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
-#include <cv_bridge/cv_bridge.hpp>
+#if __has_include(<cv_bridge/cv_bridge.hpp>)
+#include <cv_bridge/cv_bridge.hpp>   // ROS2 Jazzy+
+#else
+#include <cv_bridge/cv_bridge.h>     // ROS2 Humble
+#endif
 #include "estimator/estimator.h"
 #include "utility/visualization.h"
 
