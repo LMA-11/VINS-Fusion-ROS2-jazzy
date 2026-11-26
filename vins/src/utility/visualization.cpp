@@ -32,6 +32,7 @@ rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_image_track;
 bool VINS_DIAG_ENABLED = false;
 static rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_vins_diag_features;
 static rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr pub_vins_diag_stats;
+static rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr pub_vins_diag_solver;
 
 CameraPoseVisualization cameraposevisual(1, 0, 0, 1);
 static double sum_of_path = 0;
@@ -62,6 +63,8 @@ void registerPub(rclcpp::Node::SharedPtr n)
             "vins_diag/features", rclcpp::QoS(rclcpp::KeepLast(50)));
         pub_vins_diag_stats = n->create_publisher<std_msgs::msg::Float64MultiArray>(
             "vins_diag/features_info", rclcpp::QoS(rclcpp::KeepLast(50)));
+        pub_vins_diag_solver = n->create_publisher<std_msgs::msg::Float64MultiArray>(
+            "vins_diag/solver", rclcpp::QoS(rclcpp::KeepLast(50)));
         RCLCPP_INFO(n->get_logger(), "rm_air diagnostic tap enabled: vins_diag/{features,features_info}");
     }
 
@@ -184,6 +187,16 @@ void pubVinsDiag(const std::map<int, std::vector<std::pair<int, Eigen::Matrix<do
     }
 }
 
+
+// rm_air: per-solve timing/state, same opt-in as pubVinsDiag.
+void pubVinsSolver(double solve_ms, int solver_flag, int failure_occur, double t)
+{
+    if (!VINS_DIAG_ENABLED || !pub_vins_diag_solver)
+        return;
+    std_msgs::msg::Float64MultiArray msg;
+    msg.data = {t, solve_ms, (double)solver_flag, (double)failure_occur};
+    pub_vins_diag_solver->publish(msg);
+}
 
 void printStatistics(const Estimator &estimator, double t)
 {

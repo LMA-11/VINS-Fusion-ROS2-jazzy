@@ -65,6 +65,9 @@ void pubVinsDiag(const std::map<int, std::vector<std::pair<int, Eigen::Matrix<do
                  const std::vector<int> &rightIds,
                  double t);
 
+// Per-solve diagnostic: solver wall time, solver flag, failure flag.
+void pubVinsSolver(double solve_ms, int solver_flag, int failure_occur, double t);
+
 void printStatistics(const Estimator &estimator, double t);
 
 void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header);

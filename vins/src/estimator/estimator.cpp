@@ -673,7 +673,10 @@ void Estimator::processImage(const map<int, vector<pair<int, Eigen::Matrix<doubl
         // optimization
         TicToc t_solve;
         optimization();
-        ROS_INFO("solver costs: %f [ms]", t_solve.toc());
+        const double solve_ms = t_solve.toc();
+        ROS_INFO("solver costs: %f [ms]", solve_ms);
+        if (VINS_DIAG_ENABLED)
+            pubVinsSolver(solve_ms, (int)solver_flag, failure_occur, header);
 
         set<int> removeIndex;
         outliersRejection(removeIndex);
