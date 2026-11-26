@@ -12,6 +12,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/header.hpp>
 #include <std_msgs/msg/float32.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud.hpp>
@@ -26,6 +27,7 @@
 #include <nav_msgs/msg/path.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/point_stamped.h>
+#include <geometry_msgs/msg/point32.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2/LinearMath/Quaternion.h>
@@ -51,6 +53,17 @@ void registerPub(rclcpp::Node::SharedPtr n);
 void pubLatestOdometry(const Eigen::Vector3d &P, const Eigen::Quaterniond &Q, const Eigen::Vector3d &V, double t);
 
 void pubTrackImage(const cv::Mat &imgTrack, const double t);
+
+// rm_air diagnostic tap. Off by default; enabled only when the process is
+// started with RM27_VINS_DIAG=1. It publishes the feature tracker's own output
+// (ids, pixel coordinates, per-id track length, stereo match count) read-only,
+// so the Studio can show what VINS really tracked instead of redrawing points.
+extern bool VINS_DIAG_ENABLED;
+void pubVinsDiag(const std::map<int, std::vector<std::pair<int, Eigen::Matrix<double, 7, 1>>>> &featureFrame,
+                 const std::vector<int> &leftIds,
+                 const std::vector<int> &trackCnt,
+                 const std::vector<int> &rightIds,
+                 double t);
 
 void printStatistics(const Estimator &estimator, double t);
 

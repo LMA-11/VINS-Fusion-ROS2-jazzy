@@ -186,7 +186,14 @@ void Estimator::inputImage(double t, const cv::Mat &_img, const cv::Mat &_img1)
         cv::Mat imgTrack = featureTracker.getTrackImage();
         pubTrackImage(imgTrack, t);
     }
-    
+
+    // rm_air: read-only diagnostic tap (RM27_VINS_DIAG=1). Publishes the
+    // tracker's real ids/uv/velocity/track_cnt; it never feeds back into the
+    // estimator and is compiled in but inert unless the env var is set.
+    if (VINS_DIAG_ENABLED)
+        pubVinsDiag(featureFrame, featureTracker.ids, featureTracker.track_cnt,
+                    featureTracker.ids_right, t);
+
     if(MULTIPLE_THREAD)  
     {     
         // NOTE(rm_air): 上游这里用 `if (inputImageCnt % 2 == 0)` 只送一半帧给

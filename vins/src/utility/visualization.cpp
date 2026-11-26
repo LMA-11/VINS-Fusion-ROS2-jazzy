@@ -8,6 +8,9 @@
  *******************************************************/
 
 #include "visualization.h"
+#include <cstdlib>
+#include <map>
+#include <string>
 
 // using namespace ros;
 using namespace Eigen;
@@ -24,6 +27,11 @@ rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_keyframe_point;
 rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_extrinsic;
 
 rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_image_track;
+
+// rm_air: read-only diagnostic tap for the feature tracker (RM27_VINS_DIAG=1).
+bool VINS_DIAG_ENABLED = false;
+static rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_vins_diag_features;
+static rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr pub_vins_diag_stats;
 
 CameraPoseVisualization cameraposevisual(1, 0, 0, 1);
 static double sum_of_path = 0;
@@ -45,6 +53,17 @@ void registerPub(rclcpp::Node::SharedPtr n)
     pub_keyframe_point = n->create_publisher<sensor_msgs::msg::PointCloud>("keyframe_point", 1000);
     pub_extrinsic = n->create_publisher<nav_msgs::msg::Odometry>("extrinsic", 1000);
     pub_image_track = n->create_publisher<sensor_msgs::msg::Image>("image_track", 1000);
+
+    const char *diag = std::getenv("RM27_VINS_DIAG");
+    VINS_DIAG_ENABLED = (diag != nullptr && std::string(diag) == "1");
+    if (VINS_DIAG_ENABLED)
+    {
+        pub_vins_diag_features = n->create_publisher<sensor_msgs::msg::PointCloud>(
+            "vins_diag/features", rclcpp::QoS(rclcpp::KeepLast(50)));
+        pub_vins_diag_stats = n->create_publisher<std_msgs::msg::Float64MultiArray>(
+            "vins_diag/features_info", rclcpp::QoS(rclcpp::KeepLast(50)));
+        RCLCPP_INFO(n->get_logger(), "rm_air diagnostic tap enabled: vins_diag/{features,features_info}");
+    }
 
     cameraposevisual.setScale(0.1);
     cameraposevisual.setLineWidth(0.01);
@@ -83,9 +102,86 @@ void pubTrackImage(const cv::Mat &imgTrack, const double t)
     header.stamp.sec = sec_ts;
     header.stamp.nanosec = nsec_ts;
 
-    // sensor_msgs::msg::ImagePtr 
+    // sensor_msgs::msg::ImagePtr
     sensor_msgs::msg::Image::SharedPtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
     pub_image_track->publish(*imgTrackMsg);
+}
+
+// rm_air: publish the feature tracker's own per-frame output. Nothing is
+// re-detected or interpolated here: ids/uv/velocity come from trackImage(), and
+// track_len is the tracker's own track_cnt (frames this feature survived).
+void pubVinsDiag(const std::map<int, std::vector<std::pair<int, Eigen::Matrix<double, 7, 1>>>> &featureFrame,
+                 const std::vector<int> &leftIds,
+                 const std::vector<int> &trackCnt,
+                 const std::vector<int> &rightIds,
+                 double t)
+{
+    if (!VINS_DIAG_ENABLED || !pub_vins_diag_features)
+        return;
+
+    const char *channel_names[7] = {"id", "camera_id", "u", "v",
+                                    "velocity_x", "velocity_y", "track_len"};
+    sensor_msgs::msg::PointCloud cloud;
+    cloud.header.frame_id = "feature_image";
+    cloud.header.stamp.sec = (int)t;
+    cloud.header.stamp.nanosec = (uint32_t)((t - (double)(int)t) * 1e9);
+    cloud.channels.resize(7);
+    for (size_t c = 0; c < 7; ++c)
+        cloud.channels[c].name = channel_names[c];
+
+    std::map<int, int> trackLen;
+    for (size_t i = 0; i < leftIds.size() && i < trackCnt.size(); ++i)
+        trackLen[leftIds[i]] = trackCnt[i];
+
+    size_t n_cam0 = 0, n_cam1 = 0, n_new = 0;
+    double sum_track = 0.0;
+    int max_track = 0;
+
+    for (const auto &kv : featureFrame)
+    {
+        const int id = kv.first;
+        const int len = trackLen.count(id) ? trackLen.at(id) : 0;
+        for (const auto &cam : kv.second)
+        {
+            const int cam_id = cam.first;
+            const Eigen::Matrix<double, 7, 1> &f = cam.second;
+            const double u = f(3), v = f(4), vx = f(5), vy = f(6);
+            geometry_msgs::msg::Point32 p;
+            p.x = u;   // image pixel u, not a world coordinate
+            p.y = v;   // image pixel v
+            p.z = 0.0f;
+            cloud.points.push_back(p);
+            cloud.channels[0].values.push_back((float)id);
+            cloud.channels[1].values.push_back((float)cam_id);
+            cloud.channels[2].values.push_back((float)u);
+            cloud.channels[3].values.push_back((float)v);
+            cloud.channels[4].values.push_back((float)vx);
+            cloud.channels[5].values.push_back((float)vy);
+            cloud.channels[6].values.push_back((float)len);
+            if (cam_id == 0) n_cam0++; else if (cam_id == 1) n_cam1++;
+            sum_track += len;
+            if (len > max_track) max_track = len;
+            if (len <= 1) n_new++;
+        }
+    }
+    pub_vins_diag_features->publish(cloud);
+
+    if (pub_vins_diag_stats)
+    {
+        std_msgs::msg::Float64MultiArray info;
+        const double n = (double)cloud.points.size();
+        info.data = {t,
+                     n,
+                     (double)leftIds.size(),
+                     (double)rightIds.size(),
+                     (double)featureFrame.size(),
+                     (double)n_new,
+                     (double)max_track,
+                     n > 0.0 ? sum_track / n : 0.0,
+                     (double)n_cam0,
+                     (double)n_cam1};
+        pub_vins_diag_stats->publish(info);
+    }
 }
 
 
